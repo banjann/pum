@@ -27,6 +27,7 @@ A fast, modern, and serverless annual calendar web application for tracking and 
 - **Export & Import**:
   - Export timesheet data to CSV (ready for Excel or Google Sheets).
   - Export & Import JSON backups for data portability across devices.
+  - Dedicated **Export JSON** and **Import JSON** within Holiday Manager to export/import custom holiday schedules.
 - **Customizable Settings**: Set your standard daily hours (default 8h), first day of the week (Monday or Sunday), and optional hourly rate.
 - **Dark & Light Mode**: Built-in sleek dark and light themes with smooth transitions.
 - **Print / PDF Friendly**: Clean print layout for annual reporting.

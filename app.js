@@ -1172,6 +1172,126 @@
     }
   }
 
+  // Holiday JSON Export & Import
+  const exportHolidaysJsonBtn = document.getElementById('exportHolidaysJsonBtn');
+  const importHolidaysJsonBtn = document.getElementById('importHolidaysJsonBtn');
+  const importHolidaysFileInput = document.getElementById('importHolidaysFileInput');
+
+  function exportHolidaysToJson() {
+    const list = state.holidays || [];
+    if (list.length === 0) {
+      showToast('No holidays configured to export.');
+      return;
+    }
+
+    const exportPayload = {
+      type: 'pum_holidays',
+      version: '1.0',
+      exportedAt: new Date().toISOString(),
+      holidays: list
+    };
+
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
+    const link = document.createElement('a');
+    link.setAttribute('href', dataStr);
+    link.setAttribute('download', `holidays_calendar_${state.currentYear}.json`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast(`Exported ${list.length} holidays to JSON!`);
+  }
+
+  function processHolidaysImport(incomingHolidays, isFullBackup = false) {
+    if (!Array.isArray(incomingHolidays) || incomingHolidays.length === 0) {
+      showToast('⚠️ No valid holiday entries found in file.');
+      return false;
+    }
+
+    // Sanitize and validate incoming holidays
+    const validHolidays = incomingHolidays.filter(h => h && h.name && (h.date || h.monthDay)).map(h => ({
+      id: h.id || 'h_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      name: String(h.name).trim(),
+      paidHours: Number(h.paidHours) !== undefined && !isNaN(Number(h.paidHours)) ? Number(h.paidHours) : 8,
+      recurring: Boolean(h.recurring),
+      monthDay: h.monthDay ? String(h.monthDay) : (h.date ? h.date.substring(5) : undefined),
+      date: h.recurring ? undefined : h.date
+    }));
+
+    if (validHolidays.length === 0) {
+      showToast('⚠️ JSON file did not contain recognized holiday dates.');
+      return false;
+    }
+
+    if (isFullBackup) {
+      state.holidays = validHolidays;
+    } else {
+      const mode = confirm(`Found ${validHolidays.length} holidays in JSON file.\n\nClick "OK" to MERGE with your existing holidays.\nClick "Cancel" to REPLACE all existing holidays.`);
+      if (mode) {
+        // Merge without duplicates by name and date
+        const existingKeys = new Set(state.holidays.map(h => `${h.name.toLowerCase()}_${h.monthDay || h.date}`));
+        let addedCount = 0;
+        validHolidays.forEach(vh => {
+          const key = `${vh.name.toLowerCase()}_${vh.monthDay || vh.date}`;
+          if (!existingKeys.has(key)) {
+            state.holidays.push(vh);
+            addedCount++;
+          }
+        });
+        showToast(`Merged ${addedCount} new holidays!`);
+      } else {
+        state.holidays = validHolidays;
+        showToast(`Replaced with ${validHolidays.length} imported holidays!`);
+      }
+    }
+
+    saveHolidaysToStorage();
+    renderHolidaysList();
+    renderCalendar();
+    return true;
+  }
+
+  if (exportHolidaysJsonBtn) {
+    exportHolidaysJsonBtn.addEventListener('click', exportHolidaysToJson);
+  }
+
+  if (importHolidaysJsonBtn) {
+    importHolidaysJsonBtn.addEventListener('click', () => {
+      importHolidaysFileInput.click();
+    });
+  }
+
+  if (importHolidaysFileInput) {
+    importHolidaysFileInput.addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (event) => {
+        try {
+          const json = JSON.parse(event.target.result);
+          let holidaysToImport = null;
+
+          if (Array.isArray(json)) {
+            holidaysToImport = json;
+          } else if (json && Array.isArray(json.holidays)) {
+            holidaysToImport = json.holidays;
+          }
+
+          if (holidaysToImport) {
+            processHolidaysImport(holidaysToImport, false);
+          } else {
+            showToast('⚠️ Invalid holiday JSON format.');
+          }
+        } catch (err) {
+          console.error('Holiday import parse error:', err);
+          showToast('⚠️ Could not parse JSON file.');
+        }
+        importHolidaysFileInput.value = '';
+      };
+      reader.readAsText(file);
+    });
+  }
+
   holidaysBtn.addEventListener('click', openHolidaysModal);
   closeHolidaysModalBtn.addEventListener('click', closeHolidaysModal);
   doneHolidaysBtn.addEventListener('click', closeHolidaysModal);
@@ -1350,15 +1470,19 @@
     reader.onload = (event) => {
       try {
         const json = JSON.parse(event.target.result);
-        if (json.entries && typeof json.entries === 'object') {
+
+        // Handle standalone holidays file or full backup
+        if (Array.isArray(json) || (json.type === 'pum_holidays' && Array.isArray(json.holidays))) {
+          const hList = Array.isArray(json) ? json : json.holidays;
+          processHolidaysImport(hList, false);
+        } else if (json.entries && typeof json.entries === 'object') {
           if (confirm('Import data? This will merge with your existing calendar entries and holidays.')) {
             state.entries = { ...state.entries, ...json.entries };
             if (json.settings) {
               state.settings = { ...state.settings, ...json.settings };
             }
             if (Array.isArray(json.holidays)) {
-              state.holidays = json.holidays;
-              saveHolidaysToStorage();
+              processHolidaysImport(json.holidays, true);
             }
             saveToStorage();
             renderCalendar();
