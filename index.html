@@ -88,7 +88,7 @@
           </svg>
           Import
         </button>
-        <input type="file" id="importFileInput" accept=".json" style="display: none;" />
+        <input type="file" id="importFileInput" accept=".json,application/json,text/json" style="display: none;" />
         
         <button id="printBtn" class="btn btn-icon" title="Print / PDF View">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -213,9 +213,37 @@
         <h2>
           <span>Monthly Breakdown & Targets</span>
         </h2>
-        <button class="btn btn-secondary btn-sm" id="toggleSummaryBtn">View Details</button>
+        <button class="btn btn-secondary btn-sm" id="toggleSummaryBtn">Hide Details</button>
       </div>
-      <div id="monthlySummaryContainer" class="monthly-summary-table-wrapper" style="display: none;">
+
+      <!-- Monthly Utilization Trend Line Graph -->
+      <div class="utilization-chart-container">
+        <div class="chart-header">
+          <div class="chart-title-group">
+            <h3 class="chart-title">Monthly Utilization Trend</h3>
+            <span class="chart-subtitle">Monthly Utilization % vs. Cumulative Moving Average (Jan to Date)</span>
+          </div>
+          <div class="chart-legend">
+            <div class="chart-legend-item">
+              <span class="legend-line line-monthly"></span>
+              <span>Monthly Utilization</span>
+            </div>
+            <div class="chart-legend-item">
+              <span class="legend-line line-ma"></span>
+              <span>Cumulative Moving Average</span>
+            </div>
+            <div class="chart-legend-item">
+              <span class="legend-line line-ref-red"></span>
+              <span>95.25% Target</span>
+            </div>
+          </div>
+        </div>
+        <div class="chart-svg-wrapper" id="utilizationChartWrapper">
+          <svg id="utilizationSvgChart" viewBox="0 0 900 300" preserveAspectRatio="xMidYMid meet" class="utilization-svg"></svg>
+        </div>
+      </div>
+
+      <div id="monthlySummaryContainer" class="monthly-summary-table-wrapper" style="display: block;">
         <table class="summary-table">
           <thead>
             <tr>
@@ -239,7 +267,7 @@
 
     <!-- Footer -->
     <footer class="app-footer">
-      <p>Annual Calendar Work Hours Tracker &bull; 100% Client-Side &bull; No Server Needed &bull; Local Storage Persistence</p>
+      <p>Project Utilization Management</p>
     </footer>
   </div>
 
@@ -514,7 +542,7 @@
               </svg>
               Import JSON
             </button>
-            <input type="file" id="importHolidaysFileInput" accept=".json" style="display: none;" />
+            <input type="file" id="importHolidaysFileInput" accept=".json,application/json,text/json" style="display: none;" />
             <button type="button" id="loadUsHolidaysBtn" class="btn btn-secondary btn-sm" title="Load standard public holiday dates">
               + Load Common
             </button>

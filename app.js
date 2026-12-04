@@ -236,6 +236,9 @@
   const clearAllHolidaysBtn = document.getElementById('clearAllHolidaysBtn');
   const closeHolidaysModalBtn = document.getElementById('closeHolidaysModalBtn');
   const doneHolidaysBtn = document.getElementById('doneHolidaysBtn');
+  const exportHolidaysJsonBtn = document.getElementById('exportHolidaysJsonBtn');
+  const importHolidaysJsonBtn = document.getElementById('importHolidaysJsonBtn');
+  const importHolidaysFileInput = document.getElementById('importHolidaysFileInput');
 
   // Batch Fill DOM
   const batchFillBtn = document.getElementById('batchFillBtn');
@@ -558,6 +561,7 @@
   function renderMonthlySummaryTable() {
     monthlySummaryBody.innerHTML = '';
     const stdHours = Number(state.settings.standardDailyHours) || 8;
+    const monthlyUtils = [];
 
     for (let month = 0; month < 12; month++) {
       const daysInMonth = getDaysInMonth(state.currentYear, month);
@@ -610,6 +614,16 @@
 
       const util = monthTargetHours > 0 ? (monthWorkingHours / monthTargetHours) * 100 : 0;
 
+      // Store month stats for chart
+      monthlyUtils.push({
+        monthIndex: month,
+        name: MONTH_NAMES[month],
+        shortName: MONTH_NAMES[month].substring(0, 3),
+        workingHours: monthWorkingHours,
+        targetHours: monthTargetHours,
+        util: util
+      });
+
       // Format Leave / Sick text in hours
       let leaveSickText = '-';
       if (monthLeaveHours > 0 && monthSickHours > 0) {
@@ -638,6 +652,187 @@
       `;
       monthlySummaryBody.appendChild(row);
     }
+
+    // Render Line Graph
+    renderMonthlyUtilizationChart(monthlyUtils);
+  }
+
+  // ==========================================================================
+  // Monthly Utilization Line Chart Renderer (SVG)
+  // ==========================================================================
+  function renderMonthlyUtilizationChart(monthlyData) {
+    const svg = document.getElementById('utilizationSvgChart');
+    if (!svg) return;
+    svg.innerHTML = '';
+
+    // Calculate Cumulative Moving Average (Accumulated number of months: Jan = /1, Feb = /2, Mar = /3, etc.)
+    const pointsData = monthlyData.map((m, idx) => {
+      const windowItems = monthlyData.slice(0, idx + 1); // From January (0) through current month (idx)
+      const sumUtil = windowItems.reduce((acc, curr) => acc + curr.util, 0);
+      const accumulatedMonths = idx + 1;
+      const ma = sumUtil / accumulatedMonths;
+
+      return {
+        ...m,
+        ma: ma,
+        accumulatedMonths: accumulatedMonths
+      };
+    });
+
+    const svgWidth = 900;
+    const svgHeight = 280;
+    const padLeft = 55;
+    const padRight = 50;
+    const padTop = 30;
+    const padBottom = 40;
+
+    const plotWidth = svgWidth - padLeft - padRight;
+    const plotHeight = svgHeight - padTop - padBottom;
+
+    // Determine max Y scale (at least 120% or max value + buffer)
+    const maxVal = Math.max(100, ...pointsData.map(p => Math.max(p.util, p.ma)));
+    const maxY = Math.ceil(Math.max(120, maxVal + 15) / 20) * 20; // Multiple of 20
+
+    const getX = (index) => padLeft + (index / (pointsData.length - 1)) * plotWidth;
+    const getY = (val) => padTop + plotHeight - (val / maxY) * plotHeight;
+
+    // Create SVG Defs (Gradient for area under monthly line)
+    const defs = document.createElementNS('http://www.w3.org/2000/svg', 'defs');
+    defs.innerHTML = `
+      <linearGradient id="monthlyGradient" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.45" />
+        <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.0" />
+      </linearGradient>
+    `;
+    svg.appendChild(defs);
+
+    // 1. Draw Grid Lines and Y-Axis Labels
+    const ySteps = 5;
+    for (let i = 0; i <= ySteps; i++) {
+      const yVal = (maxY / ySteps) * i;
+      const yPos = getY(yVal);
+
+      // Grid line
+      const gridLine = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      gridLine.setAttribute('x1', padLeft);
+      gridLine.setAttribute('y1', yPos);
+      gridLine.setAttribute('x2', padLeft + plotWidth);
+      gridLine.setAttribute('y2', yPos);
+      gridLine.setAttribute('class', 'chart-grid-line');
+      svg.appendChild(gridLine);
+
+      // Y-axis Label
+      const yText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      yText.setAttribute('x', padLeft - 10);
+      yText.setAttribute('y', yPos + 4);
+      yText.setAttribute('text-anchor', 'end');
+      yText.setAttribute('class', 'chart-axis-text');
+      yText.textContent = `${Math.round(yVal)}%`;
+      svg.appendChild(yText);
+    }
+
+    // 2. Draw 95.25% Red Target Reference Line
+    const target9525Y = getY(95.25);
+    const line9525 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    line9525.setAttribute('x1', padLeft);
+    line9525.setAttribute('y1', target9525Y);
+    line9525.setAttribute('x2', padLeft + plotWidth);
+    line9525.setAttribute('y2', target9525Y);
+    line9525.setAttribute('class', 'chart-ref-line-red');
+    svg.appendChild(line9525);
+
+    // 95.25% Target label on right
+    const text9525 = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text9525.setAttribute('x', padLeft + plotWidth + 6);
+    text9525.setAttribute('y', target9525Y + 4);
+    text9525.setAttribute('class', 'chart-axis-text');
+    text9525.setAttribute('style', 'fill: #f43f5e; font-weight: 700;');
+    text9525.textContent = '95.25%';
+    svg.appendChild(text9525);
+
+    // 3. Draw X-Axis Month Labels
+    pointsData.forEach((p, idx) => {
+      const xPos = getX(idx);
+      const xText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+      xText.setAttribute('x', xPos);
+      xText.setAttribute('y', svgHeight - 12);
+      xText.setAttribute('text-anchor', 'middle');
+      xText.setAttribute('class', 'chart-axis-text');
+      xText.textContent = p.shortName;
+      svg.appendChild(xText);
+    });
+
+    // 4. Construct Paths
+    let monthlyPathD = '';
+    let monthlyAreaD = `M ${getX(0)} ${getY(0)}`;
+    let maPathD = '';
+
+    pointsData.forEach((p, idx) => {
+      const x = getX(idx);
+      const yMonthly = getY(p.util);
+      const yMA = getY(p.ma);
+
+      if (idx === 0) {
+        monthlyPathD += `M ${x} ${yMonthly}`;
+        monthlyAreaD = `M ${x} ${getY(0)} L ${x} ${yMonthly}`;
+        maPathD += `M ${x} ${yMA}`;
+      } else {
+        monthlyPathD += ` L ${x} ${yMonthly}`;
+        monthlyAreaD += ` L ${x} ${yMonthly}`;
+        maPathD += ` L ${x} ${yMA}`;
+      }
+    });
+
+    monthlyAreaD += ` L ${getX(pointsData.length - 1)} ${getY(0)} Z`;
+
+    // Monthly Area Fill
+    const areaPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    areaPath.setAttribute('d', monthlyAreaD);
+    areaPath.setAttribute('class', 'chart-area-monthly');
+    svg.appendChild(areaPath);
+
+    // Line 1: Monthly Utilization Path
+    const monthlyPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    monthlyPath.setAttribute('d', monthlyPathD);
+    monthlyPath.setAttribute('class', 'chart-line-monthly');
+    svg.appendChild(monthlyPath);
+
+    // Line 2: Cumulative Moving Average Path
+    const maPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    maPath.setAttribute('d', maPathD);
+    maPath.setAttribute('class', 'chart-line-ma');
+    svg.appendChild(maPath);
+
+    // 5. Draw Interactive Data Points & Tooltips
+    pointsData.forEach((p, idx) => {
+      const x = getX(idx);
+      const yMonthly = getY(p.util);
+      const yMA = getY(p.ma);
+
+      // Monthly Point Circle
+      const pointMonthly = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      pointMonthly.setAttribute('cx', x);
+      pointMonthly.setAttribute('cy', yMonthly);
+      pointMonthly.setAttribute('r', '4.5');
+      pointMonthly.setAttribute('class', 'chart-point-monthly');
+
+      const tooltipMonthly = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      tooltipMonthly.textContent = `${p.name} ${state.currentYear}\nMonthly Utilization: ${p.util.toFixed(1)}%\nWorking Hours: ${p.workingHours.toFixed(1)}h / ${p.targetHours}h`;
+      pointMonthly.appendChild(tooltipMonthly);
+      svg.appendChild(pointMonthly);
+
+      // Moving Average Point Circle
+      const pointMA = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      pointMA.setAttribute('cx', x);
+      pointMA.setAttribute('cy', yMA);
+      pointMA.setAttribute('r', '4');
+      pointMA.setAttribute('class', 'chart-point-ma');
+
+      const tooltipMA = document.createElementNS('http://www.w3.org/2000/svg', 'title');
+      tooltipMA.textContent = `${p.name} (Cumulative Avg over ${p.accumulatedMonths} month${p.accumulatedMonths > 1 ? 's' : ''}): ${p.ma.toFixed(1)}%`;
+      pointMA.appendChild(tooltipMA);
+      svg.appendChild(pointMA);
+    });
   }
 
   // ==========================================================================
@@ -1172,10 +1367,34 @@
     }
   }
 
-  // Holiday JSON Export & Import
-  const exportHolidaysJsonBtn = document.getElementById('exportHolidaysJsonBtn');
-  const importHolidaysJsonBtn = document.getElementById('importHolidaysJsonBtn');
-  const importHolidaysFileInput = document.getElementById('importHolidaysFileInput');
+  // Universal Secure File Downloader for GitHub Pages / HTTPS
+  function downloadFile(content, fileName, mimeType) {
+    try {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      link.style.display = 'none';
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        if (link.parentNode) link.parentNode.removeChild(link);
+        URL.revokeObjectURL(url);
+      }, 200);
+    } catch (err) {
+      console.warn('Blob download error, falling back to data URL:', err);
+      const encoded = encodeURIComponent(content);
+      const link = document.createElement('a');
+      link.href = `data:${mimeType};charset=utf-8,${encoded}`;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      setTimeout(() => {
+        if (link.parentNode) link.parentNode.removeChild(link);
+      }, 200);
+    }
+  }
 
   function exportHolidaysToJson() {
     const list = state.holidays || [];
@@ -1187,17 +1406,13 @@
     const exportPayload = {
       type: 'pum_holidays',
       version: '1.0',
+      year: state.currentYear,
       exportedAt: new Date().toISOString(),
       holidays: list
     };
 
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportPayload, null, 2));
-    const link = document.createElement('a');
-    link.setAttribute('href', dataStr);
-    link.setAttribute('download', `holidays_calendar_${state.currentYear}.json`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const jsonStr = JSON.stringify(exportPayload, null, 2);
+    downloadFile(jsonStr, `holidays_calendar_${state.currentYear}.json`, 'application/json;charset=utf-8;');
     showToast(`Exported ${list.length} holidays to JSON!`);
   }
 
@@ -1211,9 +1426,9 @@
     const validHolidays = incomingHolidays.filter(h => h && h.name && (h.date || h.monthDay)).map(h => ({
       id: h.id || 'h_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
       name: String(h.name).trim(),
-      paidHours: Number(h.paidHours) !== undefined && !isNaN(Number(h.paidHours)) ? Number(h.paidHours) : 8,
+      paidHours: (h.paidHours !== undefined && !isNaN(Number(h.paidHours))) ? Number(h.paidHours) : 8,
       recurring: Boolean(h.recurring),
-      monthDay: h.monthDay ? String(h.monthDay) : (h.date ? h.date.substring(5) : undefined),
+      monthDay: h.monthDay ? String(h.monthDay) : (h.date ? String(h.date).substring(5) : undefined),
       date: h.recurring ? undefined : h.date
     }));
 
@@ -1225,10 +1440,16 @@
     if (isFullBackup) {
       state.holidays = validHolidays;
     } else {
-      const mode = confirm(`Found ${validHolidays.length} holidays in JSON file.\n\nClick "OK" to MERGE with your existing holidays.\nClick "Cancel" to REPLACE all existing holidays.`);
+      let mode = true;
+      try {
+        mode = confirm(`Found ${validHolidays.length} holidays in JSON file.\n\nClick "OK" to MERGE with your existing holidays.\nClick "Cancel" to REPLACE all existing holidays.`);
+      } catch (e) {
+        mode = true;
+      }
+
       if (mode) {
-        // Merge without duplicates by name and date
-        const existingKeys = new Set(state.holidays.map(h => `${h.name.toLowerCase()}_${h.monthDay || h.date}`));
+        // Merge without duplicates by name and date/monthDay
+        const existingKeys = new Set(state.holidays.map(h => `${(h.name || '').toLowerCase()}_${h.monthDay || h.date}`));
         let addedCount = 0;
         validHolidays.forEach(vh => {
           const key = `${vh.name.toLowerCase()}_${vh.monthDay || vh.date}`;
@@ -1251,30 +1472,40 @@
   }
 
   if (exportHolidaysJsonBtn) {
-    exportHolidaysJsonBtn.addEventListener('click', exportHolidaysToJson);
-  }
-
-  if (importHolidaysJsonBtn) {
-    importHolidaysJsonBtn.addEventListener('click', () => {
-      importHolidaysFileInput.click();
+    exportHolidaysJsonBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      exportHolidaysToJson();
     });
   }
 
-  if (importHolidaysFileInput) {
+  if (importHolidaysJsonBtn && importHolidaysFileInput) {
+    importHolidaysJsonBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      importHolidaysFileInput.value = '';
+      importHolidaysFileInput.click();
+    });
+
     importHolidaysFileInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
+      const file = e.target.files && e.target.files[0];
       if (!file) return;
 
       const reader = new FileReader();
       reader.onload = (event) => {
         try {
-          const json = JSON.parse(event.target.result);
+          const rawText = String(event.target.result || '').replace(/^\uFEFF/, '').trim();
+          const json = JSON.parse(rawText);
           let holidaysToImport = null;
 
           if (Array.isArray(json)) {
             holidaysToImport = json;
           } else if (json && Array.isArray(json.holidays)) {
             holidaysToImport = json.holidays;
+          } else if (json && typeof json === 'object') {
+            if (json.name && (json.date || json.monthDay)) {
+              holidaysToImport = [json];
+            }
           }
 
           if (holidaysToImport) {
@@ -1428,14 +1659,8 @@
       ]);
     });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + rows.map(r => r.join(',')).join('\n');
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `work_hours_calendar_${state.currentYear}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const csvContent = rows.map(r => r.join(',')).join('\n');
+    downloadFile(csvContent, `work_hours_calendar_${state.currentYear}.csv`, 'text/csv;charset=utf-8;');
     showToast('CSV export downloaded!');
   }
 
@@ -1448,35 +1673,41 @@
       entries: state.entries
     };
 
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(exportObject, null, 2));
-    const link = document.createElement('a');
-    link.setAttribute('href', dataStr);
-    link.setAttribute('download', `pum_calendar_backup_${state.currentYear}.json`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    const jsonStr = JSON.stringify(exportObject, null, 2);
+    downloadFile(jsonStr, `pum_calendar_backup_${state.currentYear}.json`, 'application/json;charset=utf-8;');
     showToast('JSON backup downloaded!');
   }
 
-  importBtn.addEventListener('click', () => {
+  importBtn.addEventListener('click', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    importFileInput.value = '';
     importFileInput.click();
   });
 
   importFileInput.addEventListener('change', (e) => {
-    const file = e.target.files[0];
+    const file = e.target.files && e.target.files[0];
     if (!file) return;
 
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const json = JSON.parse(event.target.result);
+        const rawText = String(event.target.result || '').replace(/^\uFEFF/, '').trim();
+        const json = JSON.parse(rawText);
 
         // Handle standalone holidays file or full backup
         if (Array.isArray(json) || (json.type === 'pum_holidays' && Array.isArray(json.holidays))) {
           const hList = Array.isArray(json) ? json : json.holidays;
           processHolidaysImport(hList, false);
         } else if (json.entries && typeof json.entries === 'object') {
-          if (confirm('Import data? This will merge with your existing calendar entries and holidays.')) {
+          let shouldMerge = true;
+          try {
+            shouldMerge = confirm('Import data? This will merge with your existing calendar entries and holidays.');
+          } catch (e) {
+            shouldMerge = true;
+          }
+
+          if (shouldMerge) {
             state.entries = { ...state.entries, ...json.entries };
             if (json.settings) {
               state.settings = { ...state.settings, ...json.settings };

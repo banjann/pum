@@ -21,6 +21,8 @@ A fast, modern, and serverless annual calendar web application for tracking and 
   - Annual Target Utilization % (with visual progress bar)
   - Overtime Hours, Vacation/Leave Days, Sick Days, Public Holidays
   - Monthly Breakdown summary table with target vs logged hours and progress bars
+  - Dynamic **Monthly Utilization Trend Line Graph** comparing Monthly Utilization % vs. Cumulative Moving Average (accumulated months: January = over 1, February = over 2, March = over 3, etc.) with 95.25% target reference line
+  - Dedicated **Quarterly Utilization Breakdown** cards (Q1-Q4) computed as $\frac{\text{Working Hours}}{\text{Quarter Weekdays} \times 8} \times 100\%$
 - **100% Serverless / Client-Side**:
   - No server or backend needed.
   - Automatically saves all timesheets to your browser's `localStorage`.
